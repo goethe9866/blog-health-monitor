@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """블로그 헬스체크 모니터 (표준 라이브러리만 사용).
 
-공개 블로그 3곳(푸룻푸룻 리빙 노트 · Seoul Edit · 이므쓰 머니노트)의
+공개 블로그 3곳(푸룻푸룻 리빙 노트 · K-Beauty Spec Notes · 이므쓰 머니노트)의
 핵심 공개 엔드포인트만 점검한다.
 
 - 모든 필수 점검이 통과하면 exit 0
@@ -32,10 +32,14 @@ import urllib.request
 
 KST = datetime.timezone(datetime.timedelta(hours=9))
 
+# 일반 점검에는 브라우저형 UA를 쓴다 (데이터센터 UA·봇 표기는 Blogger 쪽 429를 부르기 쉬움).
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 "
-    "BlogHealthMonitor/1.0 (+https://github.com/goethe9866/blog-health-monitor)"
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+# Blogger 의 robots.txt 는 Googlebot UA 에만 200으로 응답하고 일반 UA에는 404를 준다.
+GOOGLEBOT_USER_AGENT = (
+    "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"
 )
 HEADERS = {
     "User-Agent": USER_AGENT,
@@ -45,6 +49,13 @@ HEADERS = {
 
 TIMEOUT = 20          # 초
 PAUSE_BETWEEN = 0.4   # 점검 사이 짧은 간격 (연속 요청 완화)
+MAX_ATTEMPTS = 3      # 429 · 5xx · 네트워크 오류 시 최대 시도 횟수
+# 실패 회차별 백오프 대기(초): 1차 실패 → 2차 실패 → (3차는 마지막 시도)
+RETRY_DELAYS = {
+    "429": (8, 15),
+    "5xx": (5, 10),
+    "network": (5, 10),
+}
 
 ALERT_TITLE = "[Alert] 블로그 헬스체크 이상 감지"
 ALERT_PREFIX = "[Alert] 블로그 헬스체크"
@@ -64,6 +75,7 @@ CHECKS = [
         "url": "https://purutliving.blogspot.com/robots.txt",
         "required": True,
         "must_contain": ["Sitemap:"],
+        "user_agent": GOOGLEBOT_USER_AGENT,
     },
     {
         "id": 3,
@@ -81,7 +93,7 @@ CHECKS = [
     },
     {
         "id": 5,
-        "name": "Seoul Edit 홈",
+        "name": "K-Beauty Spec Notes 홈",
         "url": "https://seouleditkbeauty.blogspot.com/",
         "required": True,
         "must_contain": ["ca-pub-5972186959037232"],
@@ -90,21 +102,22 @@ CHECKS = [
     },
     {
         "id": 6,
-        "name": "Seoul Edit robots.txt",
+        "name": "K-Beauty Spec Notes robots.txt",
         "url": "https://seouleditkbeauty.blogspot.com/robots.txt",
         "required": True,
         "must_contain": ["Sitemap:"],
+        "user_agent": GOOGLEBOT_USER_AGENT,
     },
     {
         "id": 7,
-        "name": "Seoul Edit ads.txt",
+        "name": "K-Beauty Spec Notes ads.txt",
         "url": "https://seouleditkbeauty.blogspot.com/ads.txt",
         "required": True,
         "must_contain": ["pub-5972186959037232"],
     },
     {
         "id": 8,
-        "name": "Seoul Edit sitemap.xml",
+        "name": "K-Beauty Spec Notes sitemap.xml",
         "url": "https://seouleditkbeauty.blogspot.com/sitemap.xml",
         "required": True,
         "must_contain": [],
@@ -153,18 +166,21 @@ TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
 # HTTP 점검
 # ---------------------------------------------------------------------------
 
-def fetch(url):
-    """URL을 가져온다. 일시적 오류(5xx·타임아웃·네트워크)는 한 번,
-    429(요청 제한)와 404(Blogger 엣지 캐시 지연)는 짧게 기다렸다 한 번 더 시도한다.
+def fetch(url, user_agent=None):
+    """URL을 가져온다. 429(요청 제한)·일시적 5xx·타임아웃·네트워크 오류는
+    백오프를 두고 최대 MAX_ATTEMPTS회까지 재시도한다. (그 밖의 4xx는 재시도 안 함)
 
     반환: (status_code 또는 None, body_text, error_message 또는 None)
     """
-    max_attempts = 3
+    headers = dict(HEADERS)
+    if user_agent:
+        headers["User-Agent"] = user_agent
+
     last_code, last_body, last_err = None, "", None
 
-    for attempt in range(1, max_attempts + 1):
+    for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
-            req = urllib.request.Request(url, headers=HEADERS)
+            req = urllib.request.Request(url, headers=headers)
             with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
                 raw = resp.read()
                 charset = resp.headers.get_content_charset() or "utf-8"
@@ -178,16 +194,25 @@ def fetch(url):
             except Exception:
                 pass
             last_err = "HTTP %d" % exc.code
-            transient = exc.code >= 500 or exc.code in (429, 404)
-            if attempt < max_attempts and transient:
-                time.sleep(6 if exc.code == 429 else 2)
+            if exc.code == 429:
+                kind = "429"
+            elif exc.code >= 500:
+                kind = "5xx"
+            else:
+                return last_code, last_body, last_err
+            if attempt < MAX_ATTEMPTS:
+                delay = RETRY_DELAYS[kind][min(attempt - 1, len(RETRY_DELAYS[kind]) - 1)]
+                print("  ↻ HTTP %d — %d초 후 재시도 (%d/%d)" % (exc.code, delay, attempt, MAX_ATTEMPTS))
+                time.sleep(delay)
                 continue
             return last_code, last_body, last_err
         except Exception as exc:  # URLError, timeout, ConnectionReset ...
             last_err = "%s: %s" % (type(exc).__name__, exc)
             last_code, last_body = None, ""
-            if attempt < max_attempts:
-                time.sleep(2)
+            if attempt < MAX_ATTEMPTS:
+                delay = RETRY_DELAYS["network"][min(attempt - 1, len(RETRY_DELAYS["network"]) - 1)]
+                print("  ↻ %s — %d초 후 재시도 (%d/%d)" % (last_err[:120], delay, attempt, MAX_ATTEMPTS))
+                time.sleep(delay)
                 continue
             return None, "", last_err
 
@@ -241,7 +266,7 @@ def evaluate(check, code, body, err):
 def run_checks():
     results = []
     for check in CHECKS:
-        code, body, err = fetch(check["url"])
+        code, body, err = fetch(check["url"], user_agent=check.get("user_agent"))
         state, detail = evaluate(check, code, body, err)
         results.append({
             "check": check,

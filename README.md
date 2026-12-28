@@ -6,7 +6,7 @@
 이상이 생기면 이 저장소에 이슈로 알리고, 모두 복구되면 자동으로 복구 코멘트를 남기고 이슈를 닫습니다.
 
 - 푸룻푸룻 리빙 노트 — https://purutliving.blogspot.com/
-- Seoul Edit — https://seouleditkbeauty.blogspot.com/
+- K-Beauty Spec Notes — https://seouleditkbeauty.blogspot.com/
 - 이므쓰 머니노트 — https://aespa3535.tistory.com/
 
 ## 점검 항목
@@ -17,10 +17,10 @@
 | 2 | 푸룻푸룻 robots.txt | `https://purutliving.blogspot.com/robots.txt` | HTTP 200, `Sitemap:` 포함 |
 | 3 | 푸룻푸룻 ads.txt | `https://purutliving.blogspot.com/ads.txt` | HTTP 200, `pub-5972186959037232` 포함 |
 | 4 | 푸룻푸룻 sitemap.xml | `https://purutliving.blogspot.com/sitemap.xml` | HTTP 200 |
-| 5 | Seoul Edit 홈 | `https://seouleditkbeauty.blogspot.com/` | HTTP 200, `ca-pub-5972186959037232` 포함, `ca-pub-7648572823239002` 미포함, `<title>`에 `K-Beauty Spec Notes` |
-| 6 | Seoul Edit robots.txt | `https://seouleditkbeauty.blogspot.com/robots.txt` | HTTP 200, `Sitemap:` 포함 |
-| 7 | Seoul Edit ads.txt | `https://seouleditkbeauty.blogspot.com/ads.txt` | HTTP 200, `pub-5972186959037232` 포함 |
-| 8 | Seoul Edit sitemap.xml | `https://seouleditkbeauty.blogspot.com/sitemap.xml` | HTTP 200 |
+| 5 | K-Beauty Spec Notes 홈 | `https://seouleditkbeauty.blogspot.com/` | HTTP 200, `ca-pub-5972186959037232` 포함, `ca-pub-7648572823239002` 미포함, `<title>`에 `K-Beauty Spec Notes` |
+| 6 | K-Beauty Spec Notes robots.txt | `https://seouleditkbeauty.blogspot.com/robots.txt` | HTTP 200, `Sitemap:` 포함 |
+| 7 | K-Beauty Spec Notes ads.txt | `https://seouleditkbeauty.blogspot.com/ads.txt` | HTTP 200, `pub-5972186959037232` 포함 |
+| 8 | K-Beauty Spec Notes sitemap.xml | `https://seouleditkbeauty.blogspot.com/sitemap.xml` | HTTP 200 |
 | 9 | 이므쓰 머니노트 홈 | `https://aespa3535.tistory.com/` | HTTP 200, `이므쓰 머니노트` · `ca-pub-5972186959037232` 포함 |
 | 10 | 이므쓰 머니노트 소개 | `https://aespa3535.tistory.com/page/about` | HTTP 200 |
 | 11 | 이므쓰 머니노트 개인정보 | `https://aespa3535.tistory.com/page/privacy` | HTTP 200 |
@@ -29,7 +29,8 @@
 
 - 공개 URL만 GET으로 확인합니다. 로그인·쿠키·개인정보·판매 데이터는 쓰지 않습니다.
 - 아마존·토스 등 데이터센터 IP를 차단하는 엔드포인트는 점검하지 않습니다(오탐 방지).
-- 일시적 오류(5xx·타임아웃·네트워크)는 짧게 기다렸다 한 번 더 시도하고, 429(요청 제한)·404(Blogger 엣지 캐시 지연)도 한 번 더 시도합니다.
+- 일반 점검은 브라우저형 UA(Chrome)로 요청합니다. Blogger의 `robots.txt`는 Googlebot UA에만 200을 주고 일반 UA에는 404를 주므로, `robots.txt` 점검(#2·#6)만 `Googlebot` UA(`Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)`)로 요청합니다.
+- 429(요청 제한)·일시적 5xx·타임아웃·네트워크 오류는 백오프를 두고 최대 3회까지 재시도합니다 (429: 8초→15초, 5xx·네트워크: 5초→10초). 그 밖의 4xx는 재시도하지 않습니다.
 
 ## 실행 일정
 
