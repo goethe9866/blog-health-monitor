@@ -55,6 +55,7 @@ RETRY_DELAYS = {
     "429": (8, 15),
     "5xx": (5, 10),
     "network": (5, 10),
+    "404": (5, 10),   # retry_404 체크(Blogger)용: 엣지에서 이따금 오는 404 대응
 }
 
 ALERT_TITLE = "[Alert] 블로그 헬스체크 이상 감지"
@@ -68,6 +69,7 @@ CHECKS = [
         "url": "https://purutliving.blogspot.com/",
         "required": True,
         "must_contain": ["ca-pub-5972186959037232"],
+        "retry_404": True,
     },
     {
         "id": 2,
@@ -76,6 +78,7 @@ CHECKS = [
         "required": True,
         "must_contain": ["Sitemap:"],
         "user_agent": GOOGLEBOT_USER_AGENT,
+        "retry_404": True,
     },
     {
         "id": 3,
@@ -83,6 +86,7 @@ CHECKS = [
         "url": "https://purutliving.blogspot.com/ads.txt",
         "required": True,
         "must_contain": ["pub-5972186959037232"],
+        "retry_404": True,
     },
     {
         "id": 4,
@@ -90,6 +94,7 @@ CHECKS = [
         "url": "https://purutliving.blogspot.com/sitemap.xml",
         "required": True,
         "must_contain": [],
+        "retry_404": True,
     },
     {
         "id": 5,
@@ -99,6 +104,7 @@ CHECKS = [
         "must_contain": ["ca-pub-5972186959037232"],
         "must_not_contain": ["ca-pub-7648572823239002"],
         "title_contains": "K-Beauty Spec Notes",
+        "retry_404": True,
     },
     {
         "id": 6,
@@ -107,6 +113,7 @@ CHECKS = [
         "required": True,
         "must_contain": ["Sitemap:"],
         "user_agent": GOOGLEBOT_USER_AGENT,
+        "retry_404": True,
     },
     {
         "id": 7,
@@ -114,6 +121,7 @@ CHECKS = [
         "url": "https://seouleditkbeauty.blogspot.com/ads.txt",
         "required": True,
         "must_contain": ["pub-5972186959037232"],
+        "retry_404": True,
     },
     {
         "id": 8,
@@ -121,6 +129,7 @@ CHECKS = [
         "url": "https://seouleditkbeauty.blogspot.com/sitemap.xml",
         "required": True,
         "must_contain": [],
+        "retry_404": True,
     },
     {
         "id": 9,
@@ -166,9 +175,11 @@ TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
 # HTTP 점검
 # ---------------------------------------------------------------------------
 
-def fetch(url, user_agent=None):
+def fetch(url, user_agent=None, retry_404=False):
     """URL을 가져온다. 429(요청 제한)·일시적 5xx·타임아웃·네트워크 오류는
-    백오프를 두고 최대 MAX_ATTEMPTS회까지 재시도한다. (그 밖의 4xx는 재시도 안 함)
+    백오프를 두고 최대 MAX_ATTEMPTS회까지 재시도한다.
+    retry_404=True 인 점검(Blogger)은 엣지에서 이따금 오는 404도 재시도한다.
+    (그 밖의 4xx는 재시도 안 함)
 
     반환: (status_code 또는 None, body_text, error_message 또는 None)
     """
@@ -198,6 +209,8 @@ def fetch(url, user_agent=None):
                 kind = "429"
             elif exc.code >= 500:
                 kind = "5xx"
+            elif exc.code == 404 and retry_404:
+                kind = "404"
             else:
                 return last_code, last_body, last_err
             if attempt < MAX_ATTEMPTS:
@@ -266,7 +279,11 @@ def evaluate(check, code, body, err):
 def run_checks():
     results = []
     for check in CHECKS:
-        code, body, err = fetch(check["url"], user_agent=check.get("user_agent"))
+        code, body, err = fetch(
+            check["url"],
+            user_agent=check.get("user_agent"),
+            retry_404=bool(check.get("retry_404")),
+        )
         state, detail = evaluate(check, code, body, err)
         results.append({
             "check": check,
