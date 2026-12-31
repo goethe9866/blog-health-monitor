@@ -243,6 +243,12 @@ def evaluate(check, code, body, err):
         return ("FAIL" if check["required"] else "WARN",
                 "요청 실패 — %s" % (err or "no response"))
 
+    # Blogger가 GitHub Actions 같은 데이터센터 IP에 429(요청 제한)를 주는 경우가
+    # 잦다. 재시도 후에도 429면 사이트 다운이 아니라 모니터 쪽 제한으로 보고
+    # 경고만 남긴다. 실제 다운(404·5xx·연결 실패)은 그대로 FAIL이다.
+    if code == 429 and check.get("retry_404"):
+        return "WARN", "HTTP 429 요청 제한 — 모니터 IP 제한 가능성, 실패로 치지 않음"
+
     if code != 200:
         problems.append("HTTP %s (200 기대)" % code)
 
